@@ -42,6 +42,20 @@ class KnowledgeRetriever:
     def _tokenize(text: str) -> list[str]:
         return re.findall(r"[a-z0-9]+", text.lower())
 
+    @staticmethod
+    def _expand_query(query_text: str) -> str:
+        lower = query_text.lower()
+        expansions = []
+        if re.search(r"\bbp\b|blood\s+pressure|hypertension", lower):
+            expansions.append("hypertension blood pressure quick shield")
+        if "diabetes" in lower or "sugar" in lower:
+            expansions.append("diabetes mellitus quick shield")
+        if any(w in lower for w in ("immediate", "day 1", "day1", "31st", "waive", "no waiting", "quick")):
+            expansions.append("quick shield 31st day waived off initial waiting period 30 days")
+        if "heart" in lower or "cardiac" in lower:
+            expansions.append("coronary artery stent bypass")
+        return f"{query_text} {' '.join(expansions)}".strip()
+
     def _build_index(self) -> None:
         for pdf_path in sorted(self.knowledge_dir.glob("*.pdf")):
             doc = pymupdf.open(pdf_path)
@@ -67,7 +81,8 @@ class KnowledgeRetriever:
         policy_filter: Optional[str] = None,
         exclude_instructions: bool = True,
     ) -> list[dict[str, Any]]:
-        tokens = self._tokenize(query_text)
+        expanded = self._expand_query(query_text)
+        tokens = self._tokenize(expanded)
         scores = self._bm25.get_scores(tokens)
         ranked_indices = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)
 

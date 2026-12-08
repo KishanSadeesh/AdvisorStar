@@ -143,10 +143,10 @@ def generate_explanation(state: FitPolicyState) -> dict:
     )
     result: ExplanationBatch = invoke_llm([
         SystemMessage(content=(
-            "You are an insurance advisor assistant. Generate factual, advisor-facing reasons, "
-            "benefits, and conditions for each recommended policy using ONLY the provided evidence. "
-            "Do NOT use guarantee or sales language (never say guaranteed, assured approval, 100% covered). "
-            "Cite policy conditions accurately."
+            "You are an insurance advisor assistant. Generate short, crisp, advisor-facing reasons, "
+            "benefits, and conditions (1 concise line per bullet, max 2-3 bullets each) for each recommended policy "
+            "using ONLY the provided evidence. "
+            "Do NOT use guarantee or sales language (never say guaranteed, assured approval, 100% covered)."
         )),
         HumanMessage(content=(
             f"Customer profile: age={state.get('age')}, type={state.get('customer_type')}, "

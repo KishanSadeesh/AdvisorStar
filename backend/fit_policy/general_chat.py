@@ -26,11 +26,25 @@ def is_fit_policy_intent(text: str) -> bool:
     return any(re.search(pat, lower) for pat in _FIT_POLICY_PATTERNS)
 
 
+def _detect_policy_filter(question: str) -> str | None:
+    lower = question.lower()
+    if "super star" in lower or "superstar" in lower:
+        return "Super Star"
+    if "assure" in lower:
+        return "Star Health Assure"
+    if "women" in lower:
+        return "Star Women Care"
+    return None
+
+
 def answer_general_question(question: str, chat_history: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """
     Answer general Star Health advisor questions using RAG over backend/knowledge/*.pdf and the configured LLM.
     """
-    hits = RAG.query(question, k=4)
+    policy_filter = _detect_policy_filter(question)
+    hits = RAG.query(question, k=6, policy_filter=policy_filter)
+    if not hits and policy_filter:
+        hits = RAG.query(question, k=6)
     if not hits:
         return {
             "answer": (
@@ -53,11 +67,14 @@ def answer_general_question(question: str, chat_history: list[dict[str, Any]] | 
 
     msg = config.invoke_llm([
         SystemMessage(content=(
-            "You are AdvisorStar, an advisor-facing Star Health insurance assistant. "
-            "Answer the advisor's general question using ONLY the provided knowledge base excerpts. "
-            "Keep the tone factual and professional. Do NOT use guarantee language (never say guaranteed, "
-            "100% covered, or assured approval). Always mention that exact terms depend on the selected policy wording, "
-            "and list the cited sources."
+            "You are AdvisorStar, a Star Health advisor assistant. "
+            "Be SHORT, CRISP, and DIRECT (max 4-6 concise bullet points, under 120 words). "
+            "Answer using ONLY the provided knowledge base excerpts. "
+            "If the customer asks about immediate or reduced waiting-period coverage for BP/Hypertension, Diabetes, or Asthma "
+            "in Super Star, directly recommend and explain the **Quick Shield** optional cover if present in the excerpts "
+            "(covers from 31st day after 30-day initial wait, first purchase only, mandatory underwriting, 5-year premium rule). "
+            "Do NOT use guarantee language (never say guaranteed, 100% covered, or assured approval). "
+            "End with 1 short line listing Sources."
         )),
         HumanMessage(content=(
             (f"Recent chat:\n{history_snippet}\n\n" if history_snippet else "")
