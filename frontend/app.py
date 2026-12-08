@@ -13,10 +13,7 @@ BACKEND_DIR = ROOT_DIR / "backend"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-import fit_policy.config as fp_config
-import fit_policy.nodes.intake as fp_intake
-import fit_policy.nodes.recommendation as fp_rec
-from fit_policy import build_graph, make_initial_state
+from fit_policy import answer_general_question, build_graph, is_fit_policy_intent, make_initial_state
 
 
 st.set_page_config(page_title="AdvisorStar", page_icon="🛡️", layout="centered")
@@ -25,13 +22,6 @@ st.set_page_config(page_title="AdvisorStar", page_icon="🛡️", layout="center
 @st.cache_resource
 def load_graph():
     return build_graph()
-
-
-def set_llm_mode(use_llm: bool) -> None:
-    llm = fp_config.get_llm() if use_llm else None
-    fp_config.LLM = llm
-    fp_intake.LLM = llm
-    fp_rec.LLM = llm
 
 
 def init_session():
@@ -44,9 +34,9 @@ def init_session():
             {
                 "role": "assistant",
                 "content": (
-                    "Hello! I'm **AdvisorStar**, your policy-fit assistant. "
-                    "Tell me about your customer (age, health conditions, surgery history, coverage needed) "
-                    "or click **Fit Policy Finder** below to begin."
+                    "Hello! I'm **AdvisorStar**, your Star Health advisor assistant.\n\n"
+                    "- Ask me any **general Star Health question** (waiting periods, disease coverage, exclusions, policy features).\n"
+                    "- Or click **Fit Policy Finder** / describe a customer scenario to get **top 3 policy recommendations**."
                 ),
             }
         ]
@@ -54,8 +44,6 @@ def init_session():
         st.session_state.seen_ai_count = 0
     if "session_ended" not in st.session_state:
         st.session_state.session_ended = False
-    if "use_llm" not in st.session_state:
-        st.session_state.use_llm = False
 
 
 def reset_session():
@@ -65,9 +53,9 @@ def reset_session():
         {
             "role": "assistant",
                 "content": (
-                    "Hello! I'm **AdvisorStar**, your policy-fit assistant. "
-                    "Tell me about your customer (age, health conditions, surgery history, coverage needed) "
-                    "or click **Fit Policy Finder** below to begin."
+                    "Hello! I'm **AdvisorStar**, your Star Health advisor assistant.\n\n"
+                    "- Ask me any **general Star Health question** (waiting periods, disease coverage, exclusions, policy features).\n"
+                    "- Or click **Fit Policy Finder** / describe a customer scenario to get **top 3 policy recommendations**."
                 ),
         }
     ]
@@ -282,13 +270,6 @@ def main():
     with st.sidebar:
         st.title("AdvisorStar")
         st.caption("Advisor-Facing LangGraph Assistant")
-        use_llm = st.toggle(
-            "Use LLM (OpenAI/Gemini)",
-            value=st.session_state.use_llm,
-            help="When off, uses deterministic extraction and evidence-grounded fallback.",
-        )
-        st.session_state.use_llm = use_llm
-        set_llm_mode(use_llm)
 
         if st.button("New Chat", use_container_width=True):
             reset_session()
@@ -326,12 +307,26 @@ def main():
 
 
     user_text = st.chat_input(
-        "Type your message..." if not st.session_state.session_ended else "Session ended — click New Chat in sidebar to start again.",
-        disabled=st.session_state.session_ended,
+        "Ask any Star Health question, or describe a customer to find a policy..."
     )
     if user_text:
-        if res is None:
-            invoke_and_append(make_initial_state(user_text), user_text)
+        if res is None or st.session_state.session_ended:
+            if is_fit_policy_intent(user_text):
+                if st.session_state.session_ended:
+                    st.session_state.thread_id = f"advisor-{uuid.uuid4().hex[:8]}"
+                    st.session_state.seen_ai_count = 0
+                    st.session_state.session_ended = False
+                invoke_and_append(make_initial_state(user_text), user_text)
+            else:
+                st.session_state.chat_log.append({"role": "user", "content": user_text})
+                try:
+                    reply = answer_general_question(user_text, st.session_state.chat_log)
+                    st.session_state.chat_log.append({"role": "assistant", "content": reply["answer"]})
+                except Exception as exc:
+                    st.session_state.chat_log.append({
+                        "role": "assistant",
+                        "content": f"Temporary LLM error: {exc}. Please try again in a moment.",
+                    })
         else:
             interrupts = res.get("__interrupt__")
             if interrupts:

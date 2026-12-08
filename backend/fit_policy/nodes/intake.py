@@ -1,10 +1,10 @@
-import re
+import json
 from typing import Any, Literal, Optional
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..config import LLM
+from ..config import invoke_llm
 from ..state import FitPolicyState
 
 
@@ -27,87 +27,20 @@ class ScenarioExtraction(BaseModel):
     sum_insured: Optional[int] = Field(default=None, description="Sum insured in INR, e.g. 1000000 for 10 Lakhs")
 
 
-def _heuristic_extract(text: str) -> ScenarioExtraction:
-    """Deterministic fallback extractor when no LLM API key is configured."""
-    lower = text.lower()
-    known_diseases = ["diabetes", "bp", "blood pressure", "hypertension", "heart", "kidney", "cancer", "asthma"]
-    found_diseases = [d.title() for d in known_diseases if d in lower]
-    if "blood pressure" in lower and "Bp" in found_diseases:
-        found_diseases.remove("Bp")
-
-    has_ped: Optional[bool] = None
-    if any(p in lower for p in ["no ped", "no pre-existing", "no preexisting", "healthy", "without any disease"]):
-        has_ped = False
-    elif found_diseases or any(p in lower for p in ["has ped", "pre-existing", "preexisting"]):
-        has_ped = True
-
-    had_surgery: Optional[bool] = None
-    surgery_type: Optional[str] = None
-    surgery_date: Optional[str] = None
-    if "no surgery" in lower or "never had surgery" in lower:
-        had_surgery = False
-    elif "surgery" in lower:
-        had_surgery = True
-        m_type = re.search(r"([a-zA-Z]+\s+surgery)", lower)
-        surgery_type = m_type.group(1).title() if m_type else "Reported Surgery"
-        m_year = re.search(r"\b(19\d{2}|20\d{2})\b", lower)
-        surgery_date = m_year.group(1) if m_year else "Unspecified"
-
-    age: Optional[int] = None
-    m_age = re.search(r"\b(\d{2})\s*(?:year|yr|y/o|years old)\b", lower)
-    if m_age:
-        age = int(m_age.group(1))
-
-    customer_type: Optional[Literal["individual", "family"]] = None
-    family_members: list[FamilyMember] = []
-    if any(w in lower for w in ["family", "floater", "spouse", "wife", "husband", "child", "kids"]):
-        customer_type = "family"
-        family_members = [
-            FamilyMember(relation="self", age=age or 35),
-            FamilyMember(relation="spouse", age=(age or 35) - 2),
-        ]
-    elif "individual" in lower or "single" in lower:
-        customer_type = "individual"
-
-    sum_insured: Optional[int] = None
-    m_lakh = re.search(r"(\d+(?:\.\d+)?)\s*(?:lakh|lakhs|lac|l)\b", lower)
-    m_cr = re.search(r"(\d+(?:\.\d+)?)\s*(?:crore|cr)\b", lower)
-    if m_lakh:
-        sum_insured = int(float(m_lakh.group(1)) * 100_000)
-    elif m_cr:
-        sum_insured = int(float(m_cr.group(1)) * 10_000_000)
-
-    return ScenarioExtraction(
-        has_ped=has_ped,
-        ped_diseases=found_diseases,
-        had_surgery=had_surgery,
-        surgery_type=surgery_type,
-        surgery_date=surgery_date,
-        age=age,
-        customer_type=customer_type,
-        family_members=family_members,
-        sum_insured=sum_insured,
-    )
-
-
 def extract_scenario(state: FitPolicyState) -> dict:
     human_msgs = [m for m in state.get("messages", []) if isinstance(m, HumanMessage)]
     if not human_msgs:
         return {}
 
     scenario_text = human_msgs[-1].content
-    if LLM is not None:
-        structured_llm = LLM.with_structured_output(ScenarioExtraction)
-        parsed: ScenarioExtraction = structured_llm.invoke([
-            SystemMessage(content=(
-                "Extract structured health insurance advisor scenario fields. "
-                "Convert Lakhs to INR integers (e.g., 10 Lakhs = 1000000). "
-                "Leave unknown fields as None or empty list."
-            )),
-            HumanMessage(content=scenario_text),
-        ])
-    else:
-        parsed = _heuristic_extract(scenario_text)
+    parsed: ScenarioExtraction = invoke_llm([
+        SystemMessage(content=(
+            "Extract structured health insurance advisor scenario fields. "
+            "Convert Lakhs to INR integers (e.g., 10 Lakhs = 1000000). "
+            "Leave unknown fields as None or empty list."
+        )),
+        HumanMessage(content=scenario_text),
+    ], schema=ScenarioExtraction, task="extract")
 
     updates: dict[str, Any] = {}
     if state.get("has_ped") is None and parsed.has_ped is not None:

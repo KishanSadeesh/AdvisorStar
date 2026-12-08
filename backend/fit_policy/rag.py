@@ -13,12 +13,10 @@ def infer_policy_name(filename: str) -> str:
     lower = filename.lower()
     if "women" in lower:
         return "Star Women Care"
-    if "super_star" in lower or filename == "Policy.pdf":
+    if "super_star" in lower or "flexi" in lower or filename == "Policy.pdf":
         return "Super Star"
     if "assure" in lower:
         return "Star Health Assure"
-    if "flexi" in lower:
-        return "Star Flexi"
     if "advisor_knowledge_base" in lower:
         return "Advisor Knowledge Base"
     if "instructions" in lower:

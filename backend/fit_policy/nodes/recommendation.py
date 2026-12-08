@@ -1,57 +1,82 @@
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel, ConfigDict
 
-from ..config import LLM
+from ..config import invoke_llm
 from ..rag import RAG
 from ..state import FitPolicyState
 
 
+def _has_female_member_or_context(state: FitPolicyState) -> bool:
+    for m in state.get("family_members", []):
+        rel = str(m.get("relation", "")).lower()
+        if any(k in rel for k in ("wife", "spouse", "mother", "daughter", "sister", "female")):
+            return True
+    text = " ".join(str(getattr(m, "content", "")) for m in state.get("messages", [])).lower()
+    return any(k in text for k in ("female", "woman", "women", "wife", "mother", "daughter", "lady", "her "))
+
+
 def recommendation_engine(state: FitPolicyState) -> dict:
     """
-    Deterministic suitability matrix aligned with Advisor_Knowledge_Base.pdf (Section 6)
-    and policy eligibility rules in backend/knowledge/.
+    Deterministic suitability matrix over the 3 policies in backend/knowledge/:
+    1. Super Star
+    2. Star Health Assure
+    3. Star Women Care
+    In most real-life advisor cases, Super Star and Star Health Assure lead;
+    Star Women Care is recommended for female proposers or families with an adult female.
     """
     age = state.get("age") or 30
     ctype = state.get("customer_type") or "individual"
     sum_insured = state.get("sum_insured") or 1_000_000
     has_ped = bool(state.get("has_ped"))
     had_surgery = bool(state.get("had_surgery"))
+    female_context = _has_female_member_or_context(state)
 
-    if age < 30 and ctype == "individual":
-        candidates = [
-            ("Super Star", 94, "Strong fit for young adults; customizable covers, Freeze Your Age, and restoration."),
-            ("Young Star", 89, "Designed for ages 18-30 with affordable entry premiums and upgrade path."),
-            ("Star Comprehensive", 84, "Broad all-round hospitalization coverage for long-term continuity."),
-        ]
-    elif 30 <= age <= 45 and ctype == "individual":
-        candidates = [
-            ("Super Star", 95, "Top individual fit for ages 30-45 with no room-rent capping and unlimited restoration options."),
-            ("Star Flexi", 88, "Flexible sum insured options (7.5L-100L) and loyalty bonus multipliers."),
-            ("Star Comprehensive", 85, "Established comprehensive individual protection with broad inpatient benefits."),
-        ]
-    elif 30 <= age <= 45 and ctype == "family":
-        candidates = [
-            ("Super Star", 95, "Ideal family floater with automatic restoration and customizable family benefits."),
-            ("Family Health Optima", 89, "Tailored family floater structure for multi-member households."),
-            ("Star Comprehensive", 85, "Strong family coverage across hospitalization and maternity/wellness options."),
-        ]
-    else:  # age > 45 (or family outside 30-45)
-        candidates = [
-            ("Super Star", 93, "Broad entry-age eligibility and customizable long-term protection for age 45+."),
-            ("Star Health Assure", 90, "Balanced mid-to-high sum insured options and strong family/senior suitability."),
-            ("Star Comprehensive", 84, "Comprehensive coverage suitable for mature age brackets."),
-        ]
+    # 1. Super Star
+    super_star_score = 95
+    super_star_reason = (
+        "Flagship customizable plan with no room-rent capping, Freeze Your Age, "
+        "automatic sum insured restoration, and Star Flexi optional riders."
+    )
+    if sum_insured >= 2_000_000:
+        super_star_score += 2
+    if has_ped:
+        super_star_score += 1
+
+    # 2. Star Health Assure
+    assure_score = 92
+    assure_reason = (
+        "Widely recommended balanced plan for individuals, families, and mature age brackets "
+        "with broad inpatient coverage and flexible sum insured options."
+    )
+    if age >= 45 or has_ped:
+        assure_score += 2
+    if ctype == "family":
+        assure_score += 1
+
+    # 3. Star Women Care
+    women_score = 84
+    if ctype == "family" or female_context:
+        women_score = 90 if female_context else 86
+        women_reason = (
+            "Covers women-specific, maternity, and newborn benefits; eligible as a family floater "
+            "with at least one adult female (18-75 yrs)."
+        )
+    else:
+        women_reason = (
+            "Dedicated women-centric coverage (individual eligibility: females aged 18-75 yrs; "
+            "or family floater with at least one adult female)."
+        )
+
+    candidates = [
+        ("Super Star", min(99, super_star_score), super_star_reason),
+        ("Star Health Assure", min(99, assure_score), assure_reason),
+        ("Star Women Care", min(99, women_score), women_reason),
+    ]
 
     recommendations = []
-    for name, base_score, rule_reason in candidates:
-        score = base_score
-        if sum_insured >= 2_000_000 and name in ("Super Star", "Star Health Assure", "Star Flexi"):
-            score = min(99, score + 2)
-        if has_ped and name in ("Super Star", "Star Health Assure"):
-            score = min(99, score + 1)
-        if had_surgery and score > 80:
+    for name, score, rule_reason in candidates:
+        if had_surgery:
             rule_reason += " Subject to medical underwriting review for prior surgery."
-
         recommendations.append({
             "name": name,
             "match_score": score,
@@ -112,56 +137,34 @@ def generate_explanation(state: FitPolicyState) -> dict:
     evidence = state.get("evidence", [])
     has_ped = bool(state.get("has_ped"))
 
-    if LLM is not None:
-        evidence_text = "\n".join(
-            f"[{e['policy']} | {e['source']} p.{e['page']}] {e['content'][:450]}"
-            for e in evidence
-        )
-        structured_llm = LLM.with_structured_output(ExplanationBatch)
-        result: ExplanationBatch = structured_llm.invoke([
-            SystemMessage(content=(
-                "You are an insurance advisor assistant. Generate factual, advisor-facing reasons, "
-                "benefits, and conditions for each recommended policy using ONLY the provided evidence. "
-                "Do NOT use guarantee or sales language (never say guaranteed, assured approval, 100% covered). "
-                "Cite policy conditions accurately."
-            )),
-            HumanMessage(content=(
-                f"Customer profile: age={state.get('age')}, type={state.get('customer_type')}, "
-                f"sum_insured={state.get('sum_insured')}, has_ped={has_ped}, diseases={state.get('ped_diseases')}.\n"
-                f"Policies to explain: {[r['name'] for r in recs]}\n\n"
-                f"Evidence:\n{evidence_text}"
-            )),
-        ])
-        by_name = {p.name.lower(): p for p in result.policies}
-        updated_recs = []
-        for r in recs:
-            rec_copy = dict(r)
-            exp = by_name.get(r["name"].lower())
-            if exp:
-                rec_copy["reasons"] = exp.reasons
-                rec_copy["benefits"] = exp.benefits
-                rec_copy["conditions"] = exp.conditions
-            updated_recs.append(rec_copy)
-    else:
-        by_policy: dict[str, list[dict]] = {}
-        for e in evidence:
-            by_policy.setdefault(e["policy"], []).append(e)
-
-        updated_recs = []
-        for r in recs:
-            rec_copy = dict(r)
-            pol_ev = by_policy.get(r["name"], [])
-            snippets = [ev["content"].replace("\n", " ")[:180].strip() + "..." for ev in pol_ev[:2]]
-            rec_copy["reasons"] = r["rule_reasons"] + [
-                f"Matched for Sum Insured INR {r['recommended_sum_insured']:,} ({r['eligibility']})."
-            ]
-            rec_copy["benefits"] = snippets or ["Hospitalization coverage as per policy wording."]
-            rec_copy["conditions"] = [
-                "Initial 30-day waiting period applies (Day-1 cover for accidents).",
-                "PED and specific disease waiting periods apply per policy wording."
-                if has_ped else "Specific disease waiting periods (24/36 months) apply per policy wording.",
-            ]
-            updated_recs.append(rec_copy)
+    evidence_text = "\n".join(
+        f"[{e['policy']} | {e['source']} p.{e['page']}] {e['content'][:450]}"
+        for e in evidence
+    )
+    result: ExplanationBatch = invoke_llm([
+        SystemMessage(content=(
+            "You are an insurance advisor assistant. Generate factual, advisor-facing reasons, "
+            "benefits, and conditions for each recommended policy using ONLY the provided evidence. "
+            "Do NOT use guarantee or sales language (never say guaranteed, assured approval, 100% covered). "
+            "Cite policy conditions accurately."
+        )),
+        HumanMessage(content=(
+            f"Customer profile: age={state.get('age')}, type={state.get('customer_type')}, "
+            f"sum_insured={state.get('sum_insured')}, has_ped={has_ped}, diseases={state.get('ped_diseases')}.\n"
+            f"Policies to explain: {[r['name'] for r in recs]}\n\n"
+            f"Evidence:\n{evidence_text}"
+        )),
+    ], schema=ExplanationBatch, task="explain")
+    by_name = {p.name.lower(): p for p in result.policies}
+    updated_recs = []
+    for r in recs:
+        rec_copy = dict(r)
+        exp = by_name.get(r["name"].lower())
+        if exp:
+            rec_copy["reasons"] = exp.reasons
+            rec_copy["benefits"] = exp.benefits
+            rec_copy["conditions"] = exp.conditions
+        updated_recs.append(rec_copy)
 
     return {"top_recommendations": updated_recs}
 
