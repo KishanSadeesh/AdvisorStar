@@ -9,7 +9,7 @@ from langchain_core.messages import AIMessage
 from langgraph.types import Command
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-BACKEND_DIR = ROOT_DIR / "backend"
+BACKEND_DIR = ROOT_DIR / "advisorstar-ai"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 

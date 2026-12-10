@@ -7,6 +7,8 @@ from ..state import FitPolicyState
 
 
 def _has_female_member_or_context(state: FitPolicyState) -> bool:
+    if (state.get("gender") or "").lower() == "female":
+        return True
     for m in state.get("family_members", []):
         rel = str(m.get("relation", "")).lower()
         if any(k in rel for k in ("wife", "spouse", "mother", "daughter", "sister", "female")):
@@ -17,14 +19,13 @@ def _has_female_member_or_context(state: FitPolicyState) -> bool:
 
 def recommendation_engine(state: FitPolicyState) -> dict:
     """
-    Deterministic suitability matrix over the 3 policies in backend/knowledge/:
+    Deterministic suitability matrix over the policies in backend/knowledge/:
     1. Super Star
     2. Star Health Assure
-    3. Star Women Care
-    In most real-life advisor cases, Super Star and Star Health Assure lead;
-    Star Women Care is recommended for female proposers or families with an adult female.
+    3. Star Women Care (only when female individual or family floater with female member)
     """
     age = state.get("age") or 30
+    gender = (state.get("gender") or "").lower()
     ctype = state.get("customer_type") or "individual"
     sum_insured = state.get("sum_insured") or 1_000_000
     has_ped = bool(state.get("has_ped"))
@@ -53,25 +54,20 @@ def recommendation_engine(state: FitPolicyState) -> dict:
     if ctype == "family":
         assure_score += 1
 
-    # 3. Star Women Care
-    women_score = 84
-    if ctype == "family" or female_context:
-        women_score = 90 if female_context else 86
-        women_reason = (
-            "Covers women-specific, maternity, and newborn benefits; eligible as a family floater "
-            "with at least one adult female (18-75 yrs)."
-        )
-    else:
-        women_reason = (
-            "Dedicated women-centric coverage (individual eligibility: females aged 18-75 yrs; "
-            "or family floater with at least one adult female)."
-        )
-
     candidates = [
         ("Super Star", min(99, super_star_score), super_star_reason),
         ("Star Health Assure", min(99, assure_score), assure_reason),
-        ("Star Women Care", min(99, women_score), women_reason),
     ]
+
+    # 3. Star Women Care: eligible only for females (individual) or families with at least one adult female
+    is_individual_male = (ctype == "individual" and gender == "male")
+    if not is_individual_male and (female_context or ctype == "family"):
+        women_score = 90 if female_context else 86
+        women_reason = (
+            "Dedicated women-centric, maternity, and newborn benefits; eligible for females (18-75 yrs) "
+            "or family floaters with at least one adult female."
+        )
+        candidates.append(("Star Women Care", min(99, women_score), women_reason))
 
     recommendations = []
     for name, score, rule_reason in candidates:

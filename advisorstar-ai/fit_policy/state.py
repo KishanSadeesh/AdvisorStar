@@ -14,6 +14,7 @@ class FitPolicyState(TypedDict):
 
     # profile
     age: Optional[int]
+    gender: Optional[Literal["male", "female"]]
     customer_type: Optional[Literal["individual", "family"]]
     family_members: list[dict]               # [{relation, age}]
     sum_insured: Optional[int]
@@ -43,6 +44,7 @@ def make_initial_state(scenario_text: Optional[str] = None) -> FitPolicyState:
         "had_surgery": None,
         "surgery_details": None,
         "age": None,
+        "gender": None,
         "customer_type": None,
         "family_members": [],
         "sum_insured": None,

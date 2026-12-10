@@ -2,16 +2,27 @@ import json
 from typing import Any, Literal, Optional
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..config import invoke_llm
 from ..state import FitPolicyState
+
+
+def _coerce_null_str(v: Any) -> Any:
+    if isinstance(v, str) and v.strip().lower() in ("none", "null", "n/a", ""):
+        return None
+    return v
 
 
 class FamilyMember(BaseModel):
     model_config = ConfigDict(extra="forbid")
     relation: str = Field(description="Relationship to primary proposer, e.g. self, spouse, child, parent")
     age: Optional[int] = Field(default=None, description="Age in years if mentioned")
+
+    @field_validator("age", mode="before")
+    @classmethod
+    def _clean_age(cls, v: Any) -> Any:
+        return _coerce_null_str(v)
 
 
 class ScenarioExtraction(BaseModel):
@@ -25,6 +36,14 @@ class ScenarioExtraction(BaseModel):
     customer_type: Optional[Literal["individual", "family"]] = Field(default=None)
     family_members: list[FamilyMember] = Field(default_factory=list, description="List of family members")
     sum_insured: Optional[int] = Field(default=None, description="Sum insured in INR, e.g. 1000000 for 10 Lakhs")
+
+    @field_validator(
+        "has_ped", "had_surgery", "surgery_type", "surgery_date", "age", "customer_type", "sum_insured",
+        mode="before",
+    )
+    @classmethod
+    def _clean_null_strings(cls, v: Any) -> Any:
+        return _coerce_null_str(v)
 
 
 def extract_scenario(state: FitPolicyState) -> dict:

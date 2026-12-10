@@ -29,18 +29,26 @@ _NVIDIA_TASK_MODELS = {
 }
 
 
+_RETIRED_MODELS = {
+    "nvidia/llama-3.1-nemotron-nano-8b-v1",
+}
+
+
 def get_llm(task: str = "default"):
     nvidia_key = os.getenv("NVIDIA_API_KEY")
     if nvidia_key:
         from langchain_openai import ChatOpenAI
         env_var, default_model = _NVIDIA_TASK_MODELS.get(task, _NVIDIA_TASK_MODELS["default"])
         model_name = os.getenv(env_var) or os.getenv("NVIDIA_MODEL") or default_model
+        if model_name in _RETIRED_MODELS:
+            model_name = "nvidia/nemotron-3.5-super-vl-120b-a12b"
         return ChatOpenAI(
             model=model_name,
             api_key=nvidia_key,
             base_url=NVIDIA_BASE_URL,
             temperature=0,
             max_retries=1,
+            timeout=25,
         )
 
     provider = os.getenv("LLM_PROVIDER", "").strip().lower()
@@ -72,12 +80,18 @@ def get_llm_candidates(task: str = "default"):
     nvidia_key = os.getenv("NVIDIA_API_KEY")
     if nvidia_key:
         from langchain_openai import ChatOpenAI
-        for m in [
+        backup_models = [
+            os.getenv("NVIDIA_EXPLAIN_MODEL"),
+            os.getenv("NVIDIA_GENERAL_MODEL"),
+            "nvidia/nemotron-3.5-super-vl-120b-a12b",
+            "nvidia/nemotron-3-ultra-550b-a55b",
             "meta/llama-3.3-70b-instruct",
             "meta/llama-3.1-8b-instruct",
-            "nvidia/llama-3.1-nemotron-70b-instruct",
-        ]:
-            if m != primary.model_name:
+        ]
+        seen = {primary.model_name}
+        for m in backup_models:
+            if m and m not in seen:
+                seen.add(m)
                 candidates.append(
                     ChatOpenAI(
                         model=m,
@@ -85,6 +99,7 @@ def get_llm_candidates(task: str = "default"):
                         base_url=NVIDIA_BASE_URL,
                         temperature=0,
                         max_retries=1,
+                        timeout=25,
                     )
                 )
         return candidates
@@ -124,7 +139,7 @@ def invoke_llm(messages, schema=None, task: str = "default"):
         except Exception as exc:
             last_exc = exc
             msg = str(exc).lower()
-            if any(k in msg for k in ("503", "unavailable", "overloaded", "high demand", "404", "not_found")):
+            if any(k in msg for k in ("503", "unavailable", "overloaded", "high demand", "404", "not_found", "410", "gone", "timeout", "timed out")):
                 continue
             raise
     raise last_exc

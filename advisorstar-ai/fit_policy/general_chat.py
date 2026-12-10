@@ -37,10 +37,27 @@ def _detect_policy_filter(question: str) -> str | None:
     return None
 
 
+_GREETING_PATTERN = re.compile(
+    r"^(?:hi|hello|hey|good\s+(?:morning|afternoon|evening)|namaste|hii+|yo|hola|thanks|thank\s+you)[\s!.,?]*$",
+    re.IGNORECASE,
+)
+
+
 def answer_general_question(question: str, chat_history: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """
     Answer general Star Health advisor questions using RAG over backend/knowledge/*.pdf and the configured LLM.
     """
+    if _GREETING_PATTERN.match(question.strip()):
+        return {
+            "answer": (
+                "Hello! I'm AdvisorStar, your Star Health advisor assistant. You can:\n"
+                "- Ask any Star Health policy question (waiting periods, Quick Shield, exclusions, room rent)\n"
+                "- Ask for a saved customer recommendation (e.g., \"Suggest a policy for Ravi\")\n"
+                "- Click Fit Policy above for a guided step-by-step match"
+            ),
+            "sources": [],
+        }
+
     policy_filter = _detect_policy_filter(question)
     hits = RAG.query(question, k=6, policy_filter=policy_filter)
     if not hits and policy_filter:
