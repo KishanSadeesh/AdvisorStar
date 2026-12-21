@@ -13,6 +13,15 @@ public class ChatRequest {
 
     private String mode;
 
+    @JsonProperty("advisor_id")
+    private String advisorId;
+
+    @JsonProperty("advisor_role")
+    private String advisorRole;
+
+    @JsonProperty("customer_id")
+    private Long customerId;
+
     public String getQuestion() {
         return question;
     }
@@ -43,5 +52,29 @@ public class ChatRequest {
 
     public void setMode(String mode) {
         this.mode = mode;
+    }
+
+    public String getAdvisorId() {
+        return advisorId;
+    }
+
+    public void setAdvisorId(String advisorId) {
+        this.advisorId = advisorId;
+    }
+
+    public String getAdvisorRole() {
+        return advisorRole;
+    }
+
+    public void setAdvisorRole(String advisorRole) {
+        this.advisorRole = advisorRole;
+    }
+
+    public Long getCustomerId() {
+        return customerId;
+    }
+
+    public void setCustomerId(Long customerId) {
+        this.customerId = customerId;
     }
 }
