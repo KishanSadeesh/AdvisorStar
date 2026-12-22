@@ -7,6 +7,7 @@ instead of inventing insurance rules.
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any, Optional
 
 FORBIDDEN_GUARANTEE_PHRASES: tuple[str, ...] = (
@@ -164,6 +165,19 @@ COMMON_PED_DISEASES: tuple[str, ...] = (
 )
 
 
+def calculate_age_from_dob(date_of_birth: Optional[str | date]) -> Optional[int]:
+    """Calculate exact current age in completed years from a date of birth."""
+    if not date_of_birth:
+        return None
+    try:
+        dob = date_of_birth if isinstance(date_of_birth, date) else date.fromisoformat(str(date_of_birth).strip()[:10])
+    except ValueError:
+        return None
+    today = date.today()
+    years = today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
+    return max(0, years)
+
+
 def normalize_policy_name(name: Optional[str]) -> Optional[str]:
     """Map user-provided policy name or alias to canonical catalog name."""
     if not name:
@@ -300,10 +314,13 @@ def recommend_policies(
     ped_diseases: Optional[list[str]] = None,
     had_surgery: bool = False,
     family_members: Optional[list[dict[str, Any]]] = None,
+    pincode: Optional[str] = None,
+    annual_premium_budget: Optional[int] = None,
+    existing_insurance: Optional[bool] = None,
+    existing_sum_insured: Optional[int] = None,
 ) -> list[dict[str, Any]]:
     """Deterministic suitability scoring over the verified policy catalog."""
     resolved_age = age if age is not None else 30
-    resolved_si = sum_insured if sum_insured is not None else 1_000_000
     ctype = (customer_type or "individual").strip().lower()
     gender_norm = (gender or "").strip().lower()
     female_context = has_female_member(gender=gender_norm, family_members=family_members)
@@ -338,7 +355,7 @@ def recommend_policies(
                 "Flagship customizable plan with no room-rent capping, Freeze Your Age, "
                 "automatic sum insured restoration, and Star Flexi optional riders."
             )
-            if resolved_si >= 2_000_000:
+            if sum_insured is not None and sum_insured >= 2_000_000:
                 score += 2
             if effective_ped:
                 score += 1
@@ -361,11 +378,35 @@ def recommend_policies(
         if had_surgery:
             reasons.append("Subject to medical underwriting review for prior surgery history.")
 
+        if existing_insurance:
+            if existing_sum_insured:
+                reasons.append(
+                    f"Existing coverage of INR {existing_sum_insured:,} noted; evaluate whether a fresh base plan, "
+                    "portability, or additional cover best bridges the protection gap."
+                )
+            else:
+                reasons.append(
+                    "Customer has existing insurance, but existing sum insured is not yet provided; confirm it before finalizing."
+                )
+
+        if annual_premium_budget is not None:
+            reasons.append(
+                f"Annual premium budget is INR {annual_premium_budget:,}; exact premium quotes are not estimated here "
+                "and must be verified via a live insurer quote"
+                + (f" for pincode {pincode}." if pincode else ".")
+            )
+        elif pincode:
+            reasons.append(f"Customer pincode {pincode} noted for zone-based premium quote verification.")
+
         candidates.append({
             "name": name,
             "match_score": min(99, score),
             "eligibility": elig["status"],
-            "recommended_sum_insured": resolved_si,
+            "recommended_sum_insured": sum_insured,
+            "annual_premium_budget": annual_premium_budget,
+            "existing_insurance": existing_insurance,
+            "existing_sum_insured": existing_sum_insured,
+            "premium": "Not verified — live insurer quote required",
             "reasons": reasons,
             "benefits": list(spec["key_benefits"]),
             "conditions": [
@@ -376,7 +417,7 @@ def recommend_policies(
             ],
             "waiting_periods": {
                 "initial_days": spec["initial_waiting_days"],
-                "specific_disease_months": spec["specific_disease_waiting_months"],
+                "specific_disease_months": spec['specific_disease_waiting_months'],
                 "ped_months": spec["ped_waiting_months"],
             },
             "exclusions": list(spec["standard_exclusions"]),

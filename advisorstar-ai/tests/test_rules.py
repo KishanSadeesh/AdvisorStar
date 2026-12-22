@@ -6,6 +6,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from domain.rules import (
+    calculate_age_from_dob,
     calculate_waiting_period_rules,
     check_policy_eligibility,
     compare_policy_options,
@@ -78,3 +79,34 @@ def test_compare_policies_handles_valid_and_invalid():
     assert len(res["comparisons"]) == 2
     assert res["unverified_policies"] == ["Bogus Plan"]
     assert all("Not verified" in c["premium"] for c in res["comparisons"])
+
+
+def test_calculate_age_from_dob():
+    from datetime import date
+
+    today = date.today()
+    dob = date(today.year - 35, today.month, today.day)
+    assert calculate_age_from_dob(dob.isoformat()) == 35
+    assert calculate_age_from_dob(None) is None
+    assert calculate_age_from_dob("invalid-date") is None
+
+
+def test_recommend_policies_uses_budget_and_existing_cover_without_inventing_quotes():
+    recs = recommend_policies(
+        age=38,
+        gender="female",
+        customer_type="family",
+        sum_insured=None,
+        pincode="600001",
+        annual_premium_budget=25_000,
+        existing_insurance=True,
+        existing_sum_insured=500_000,
+    )
+    assert len(recs) >= 1
+    top = recs[0]
+    assert top["recommended_sum_insured"] is None
+    assert top["annual_premium_budget"] == 25_000
+    assert top["existing_sum_insured"] == 500_000
+    assert "Not verified" in top["premium"]
+    assert any("25,000" in r for r in top["reasons"])
+    assert any("500,000" in r for r in top["reasons"])

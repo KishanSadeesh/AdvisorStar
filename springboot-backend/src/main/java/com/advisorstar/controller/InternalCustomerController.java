@@ -15,7 +15,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import lombok.RequiredArgsConstructor;
 
-import com.advisorstar.entity.Customer;
+import com.advisorstar.dto.CustomerResponse;
 import com.advisorstar.service.CustomerService;
 
 @RestController
@@ -43,7 +43,7 @@ public class InternalCustomerController {
     }
 
     @GetMapping("/{id}")
-    public Customer getById(
+    public CustomerResponse getById(
             @PathVariable Long id,
             @RequestHeader(value = "X-Internal-Api-Key", required = false) String apiKey,
             @RequestHeader(value = "X-Advisor-Role", required = false) String role) {
@@ -52,7 +52,7 @@ public class InternalCustomerController {
     }
 
     @GetMapping("/search")
-    public List<Customer> search(
+    public List<CustomerResponse> search(
             @RequestParam String name,
             @RequestHeader(value = "X-Internal-Api-Key", required = false) String apiKey,
             @RequestHeader(value = "X-Advisor-Role", required = false) String role) {

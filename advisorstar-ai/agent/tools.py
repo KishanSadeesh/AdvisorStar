@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from customer_tools import get_customer_by_id, search_customers_by_name
 from domain.rules import (
+    calculate_age_from_dob,
     calculate_waiting_period_rules,
     check_policy_eligibility,
     compare_policy_options,
@@ -42,10 +43,15 @@ class GetCustomerProfileInput(BaseModel):
 
 
 class SearchPoliciesInput(BaseModel):
-    age: Optional[int] = Field(default=None, ge=0, le=120, description="Primary customer age in years.")
+    age: Optional[int] = Field(default=None, ge=0, le=120, description="Primary customer age in years (computed from date_of_birth if available).")
+    date_of_birth: Optional[str] = Field(default=None, description="Customer date of birth in YYYY-MM-DD format; age is calculated dynamically.")
     gender: Optional[str] = Field(default=None, description="Customer gender ('male' or 'female') if known.")
+    pincode: Optional[str] = Field(default=None, description="Customer 6-digit Indian pincode if known.")
     customer_type: str = Field(default="individual", description="'individual' or 'family'.")
-    sum_insured: Optional[int] = Field(default=None, ge=100_000, description="Desired sum insured in INR (e.g. 1000000 for 10 lakh).")
+    sum_insured: Optional[int] = Field(default=None, ge=100_000, description="Desired sum insured (coverage) in INR (e.g. 1000000 for 10 lakh). Do NOT pass annual_premium_budget here.")
+    annual_premium_budget: Optional[int] = Field(default=None, gt=0, description="Customer's annual insurance premium budget in INR (distinct from sum_insured).")
+    existing_insurance: Optional[bool] = Field(default=None, description="True if customer already has an existing health insurance policy.")
+    existing_sum_insured: Optional[int] = Field(default=None, gt=0, description="Existing policy sum insured in INR, if known.")
     has_ped: bool = Field(default=False, description="True if customer has pre-existing diseases.")
     ped_diseases: list[str] = Field(default_factory=list, description="List of declared pre-existing diseases.")
     had_surgery: bool = Field(default=False, description="True if customer had prior surgery.")
@@ -66,6 +72,7 @@ class RetrievePolicyClausesInput(BaseModel):
 class CheckEligibilityInput(BaseModel):
     policy_name: str = Field(..., min_length=2, description="Policy name or alias (e.g. 'Super Star', 'Star Health Assure', 'Star Women Care').")
     age: Optional[int] = Field(default=None, ge=0, le=120)
+    date_of_birth: Optional[str] = Field(default=None, description="Customer date of birth in YYYY-MM-DD format; age is calculated dynamically.")
     gender: Optional[str] = Field(default=None)
     customer_type: str = Field(default="individual")
     sum_insured: Optional[int] = Field(default=None, ge=100_000)
@@ -90,6 +97,40 @@ class ComparePoliciesInput(BaseModel):
     sum_insured: Optional[int] = Field(default=None, ge=100_000)
     has_ped: bool = Field(default=False)
     ped_diseases: list[str] = Field(default_factory=list)
+
+
+def _enrich_customer_profile(customer: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """Calculate dynamic age from date_of_birth and flag missing critical advisory fields."""
+    enriched = dict(customer)
+    dob = enriched.get("dateOfBirth") or enriched.get("date_of_birth")
+    if dob:
+        computed_age = calculate_age_from_dob(dob)
+        if computed_age is not None:
+            enriched["age"] = computed_age
+
+    existing_ins = enriched.get("existingInsurance")
+    if existing_ins is None:
+        existing_ins = enriched.get("existing_insurance")
+    existing_si = enriched.get("existingSumInsured")
+    if existing_si is None:
+        existing_si = enriched.get("existing_sum_insured")
+    budget = enriched.get("annualPremiumBudget")
+    if budget is None:
+        budget = enriched.get("annual_premium_budget")
+
+    missing_fields: list[str] = []
+    if not dob and enriched.get("age") is None:
+        missing_fields.append("date_of_birth")
+    if bool(existing_ins) and not existing_si:
+        missing_fields.append("existing_sum_insured")
+    if budget is None:
+        missing_fields.append("annual_premium_budget")
+    if not (enriched.get("customerType") or enriched.get("customer_type")):
+        missing_fields.append("customer_type")
+    if not enriched.get("pincode"):
+        missing_fields.append("pincode")
+
+    return enriched, missing_fields
 
 
 @tool(args_schema=GetCustomerProfileInput)
@@ -118,10 +159,12 @@ def get_customer_profile(customer_id: Optional[int] = None, name: Optional[str] 
                     "message": f"No customer with ID {customer_id} was found.",
                     "latency_ms": round((time.perf_counter() - start) * 1000, 1),
                 }
+            enriched, missing_fields = _enrich_customer_profile(customer)
             return {
                 "tool": "get_customer_profile",
                 "status": "ok",
-                "customer": customer,
+                "customer": enriched,
+                "missing_fields": missing_fields,
                 "latency_ms": round((time.perf_counter() - start) * 1000, 1),
             }
 
@@ -138,14 +181,16 @@ def get_customer_profile(customer_id: Optional[int] = None, name: Optional[str] 
             return {
                 "tool": "get_customer_profile",
                 "status": "multiple_matches",
-                "matches": matches,
+                "matches": [_enrich_customer_profile(m)[0] for m in matches],
                 "message": f"Multiple customers matched '{name.strip()}'. Ask the advisor to specify customer ID.",
                 "latency_ms": round((time.perf_counter() - start) * 1000, 1),
             }
+        enriched, missing_fields = _enrich_customer_profile(matches[0])
         return {
             "tool": "get_customer_profile",
             "status": "ok",
-            "customer": matches[0],
+            "customer": enriched,
+            "missing_fields": missing_fields,
             "latency_ms": round((time.perf_counter() - start) * 1000, 1),
         }
     except PermissionError as exc:
@@ -167,9 +212,14 @@ def get_customer_profile(customer_id: Optional[int] = None, name: Optional[str] 
 @tool(args_schema=SearchPoliciesInput)
 def search_policies(
     age: Optional[int] = None,
+    date_of_birth: Optional[str] = None,
     gender: Optional[str] = None,
+    pincode: Optional[str] = None,
     customer_type: str = "individual",
     sum_insured: Optional[int] = None,
+    annual_premium_budget: Optional[int] = None,
+    existing_insurance: Optional[bool] = None,
+    existing_sum_insured: Optional[int] = None,
     has_ped: bool = False,
     ped_diseases: Optional[list[str]] = None,
     had_surgery: bool = False,
@@ -178,10 +228,12 @@ def search_policies(
     """Search and rank suitable health insurance policies using deterministic suitability rules.
 
     Use this tool when recommending policies for a customer profile or scenario.
+    Never pass annual_premium_budget as sum_insured. Do not invent premium quotes.
     """
     try:
+        resolved_age = age if age is not None else calculate_age_from_dob(date_of_birth)
         recs = recommend_policies(
-            age=age,
+            age=resolved_age,
             gender=gender,
             customer_type=customer_type,
             sum_insured=sum_insured,
@@ -189,16 +241,25 @@ def search_policies(
             ped_diseases=ped_diseases or [],
             had_surgery=had_surgery,
             family_members=family_members or [],
+            pincode=pincode,
+            annual_premium_budget=annual_premium_budget,
+            existing_insurance=existing_insurance,
+            existing_sum_insured=existing_sum_insured,
         )
+        missing_fields: list[str] = []
+        if resolved_age is None:
+            missing_fields.append("date_of_birth / age")
+        if bool(existing_insurance) and not existing_sum_insured:
+            missing_fields.append("existing_sum_insured")
+        if sum_insured is None:
+            missing_fields.append("desired_sum_insured")
+
         return {
             "tool": "search_policies",
             "status": "ok" if recs else "no_matches",
             "policies": recs,
-            "missing_fields": [
-                field
-                for field, value in (("age", age), ("sum_insured", sum_insured))
-                if value is None
-            ],
+            "missing_fields": missing_fields,
+            "premium_note": "Exact premiums are not verified here — a live insurer quote is required.",
         }
     except Exception as exc:
         logger.exception("search_policies failed: %s", exc)
@@ -278,6 +339,7 @@ def retrieve_policy_clauses(
 def check_eligibility(
     policy_name: str,
     age: Optional[int] = None,
+    date_of_birth: Optional[str] = None,
     gender: Optional[str] = None,
     customer_type: str = "individual",
     sum_insured: Optional[int] = None,
@@ -288,9 +350,10 @@ def check_eligibility(
 ) -> dict[str, Any]:
     """Validate a customer against deterministic insurance eligibility rules for a specific policy."""
     try:
+        resolved_age = age if age is not None else calculate_age_from_dob(date_of_birth)
         result = check_policy_eligibility(
             policy_name=policy_name,
-            age=age,
+            age=resolved_age,
             gender=gender,
             customer_type=customer_type,
             sum_insured=sum_insured,

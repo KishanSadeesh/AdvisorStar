@@ -89,8 +89,9 @@ def chat(
     if not question and request.mode == "fit_policy":
         question = (
             "I want to find a suitable health insurance policy for my customer. "
-            "Please ask me for the required details (name/ID, age, gender, family/individual, "
-            "pre-existing diseases, surgery history, and desired sum insured)."
+            "Please ask me for the required details (name/ID, date of birth, gender, pincode, "
+            "individual/family, existing insurance and existing sum insured if applicable, "
+            "pre-existing diseases, surgery history, annual premium budget, and desired sum insured)."
         )
     if not question:
         raise HTTPException(status_code=400, detail="Question cannot be empty.")

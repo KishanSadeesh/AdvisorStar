@@ -26,6 +26,8 @@ HTTP_TIMEOUT_SECONDS = float(os.getenv("HTTP_TIMEOUT_SECONDS", "6.0"))
 
 _RETIRED_MODELS = {
     "nvidia/llama-3.1-nemotron-nano-8b-v1",
+    "nvidia/nemotron-3-ultra-550b-a55b",
+    "meta/llama-3.3-70b-instruct",
 }
 
 
@@ -49,7 +51,6 @@ def get_llm_candidates() -> list[Any]:
             os.getenv("NVIDIA_AGENT_MODEL"),
             os.getenv("NVIDIA_GENERAL_MODEL"),
             os.getenv("NVIDIA_MODEL"),
-            "meta/llama-3.3-70b-instruct",
             "nvidia/nemotron-3.5-super-vl-120b-a12b",
             "meta/llama-3.1-8b-instruct",
         ]
@@ -147,7 +148,14 @@ def invoke_with_tools(messages: list[Any], tools: list[Any], llm_override: Any =
                     "401",
                 )
             )
-            logger.warning("LLM candidate %s failed (%s); retryable=%s", type(model).__name__, exc, retryable)
+            model_name = getattr(model, "model_name", None) or getattr(model, "model", None) or "unknown"
+            logger.warning(
+                "LLM candidate %s (%s) failed (%s); retryable=%s",
+                type(model).__name__,
+                model_name,
+                exc,
+                retryable,
+            )
             if retryable:
                 continue
             raise

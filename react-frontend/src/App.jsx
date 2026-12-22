@@ -41,15 +41,22 @@ function App() {
   const [loadingChat, setLoadingChat] = useState(false);
 
   // Customers state
-  const [customers, setCustomers] = useState([]);
-  const [form, setForm] = useState({
+  const emptyForm = {
     name: "",
-    age: "",
+    dateOfBirth: "",
     gender: "Male",
     city: "",
+    pincode: "",
+    customerType: "individual",
     ped: "",
-    coverageRequired: "1500000",
-  });
+    surgeryHistory: "",
+    existingInsurance: false,
+    existingSumInsured: "",
+    annualPremiumBudget: "",
+  };
+  const [customers, setCustomers] = useState([]);
+  const [form, setForm] = useState(emptyForm);
+  const [editingCustomerId, setEditingCustomerId] = useState(null);
   const [customerStatus, setCustomerStatus] = useState("");
   const [customerStatusType, setCustomerStatusType] = useState("success");
 
@@ -176,31 +183,72 @@ function App() {
     e.preventDefault();
     setCustomerStatus("");
     try {
+      const hasExisting = Boolean(form.existingInsurance);
+      const parsedExistingSi =
+        hasExisting && form.existingSumInsured !== ""
+          ? Number(form.existingSumInsured)
+          : null;
       const payload = {
         name: form.name.trim(),
-        age: Number(form.age),
+        dateOfBirth: form.dateOfBirth,
         gender: form.gender,
         city: form.city.trim(),
+        pincode: form.pincode.trim(),
+        customerType: form.customerType,
         ped: form.ped.trim() || "None",
-        coverageRequired: Number(form.coverageRequired),
+        surgeryHistory: form.surgeryHistory.trim() || null,
+        existingInsurance: hasExisting,
+        existingSumInsured: parsedExistingSi,
+        annualPremiumBudget: Number(form.annualPremiumBudget),
       };
-      const res = await api.post("/api/customers", payload);
+      const res = editingCustomerId
+        ? await api.put(`/api/customers/${editingCustomerId}`, payload)
+        : await api.post("/api/customers", payload);
       setCustomerStatusType("success");
-      setCustomerStatus(`Saved ${res.data.name} (ID: ${res.data.id}).`);
-      setForm({
-        name: "",
-        age: "",
-        gender: "Male",
-        city: "",
-        ped: "",
-        coverageRequired: "1500000",
-      });
+      setCustomerStatus(
+        `${editingCustomerId ? "Updated" : "Saved"} ${res.data.name} (ID: ${res.data.id}).`
+      );
+      setEditingCustomerId(null);
+      setForm(emptyForm);
       fetchCustomers();
     } catch (err) {
       console.error(err);
       setCustomerStatusType("error");
-      setCustomerStatus("Failed to save customer. Please check the backend and database.");
+      const msg = err.response?.data?.error;
+      setCustomerStatus(
+        msg || "Failed to save customer. Please check the backend and database."
+      );
     }
+  };
+
+  const handleEditCustomer = (c) => {
+    setEditingCustomerId(c.id);
+    setCustomerStatus("");
+    setForm({
+      name: c.name || "",
+      dateOfBirth: c.dateOfBirth || "",
+      gender: c.gender || "Male",
+      city: c.city || "",
+      pincode: c.pincode || "",
+      customerType: c.customerType || "individual",
+      ped: c.ped && c.ped.toLowerCase() !== "none" ? c.ped : "",
+      surgeryHistory: c.surgeryHistory || "",
+      existingInsurance: Boolean(c.existingInsurance),
+      existingSumInsured:
+        c.existingSumInsured !== null && c.existingSumInsured !== undefined
+          ? String(c.existingSumInsured)
+          : "",
+      annualPremiumBudget:
+        c.annualPremiumBudget !== null && c.annualPremiumBudget !== undefined
+          ? String(c.annualPremiumBudget)
+          : "",
+    });
+  };
+
+  const handleCancelEdit = () => {
+    setEditingCustomerId(null);
+    setForm(emptyForm);
+    setCustomerStatus("");
   };
 
   const renderQuickReplies = () => {
@@ -514,9 +562,12 @@ function App() {
             customers={customers}
             form={form}
             setForm={setForm}
+            editingCustomerId={editingCustomerId}
             customerStatus={customerStatus}
             customerStatusType={customerStatusType}
             onSaveCustomer={handleSaveCustomer}
+            onEditCustomer={handleEditCustomer}
+            onCancelEdit={handleCancelEdit}
             onFitPolicy={(c) => {
               setActiveTab("assistant");
               sendToAI({

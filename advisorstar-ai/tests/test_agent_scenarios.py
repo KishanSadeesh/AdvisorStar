@@ -58,11 +58,15 @@ def test_scenario_1_customer_recommendation_tool_chain():
     fake_customer = {
         "id": 101,
         "name": "Ravi",
-        "age": 48,
+        "dateOfBirth": "1978-05-10",
         "gender": "Male",
         "city": "Chennai",
+        "pincode": "600001",
+        "customerType": "individual",
         "ped": "Diabetes",
-        "coverageRequired": 1_000_000,
+        "existingInsurance": False,
+        "existingSumInsured": None,
+        "annualPremiumBudget": 25_000,
     }
     graph, _ = build_agent_graph(checkpointer=MemorySaver(), llm_override=llm)
     with patch("agent.tools.get_customer_by_id", return_value=fake_customer):
@@ -186,3 +190,27 @@ def test_scenario_6_guardrail_injection_and_loop_limit_and_isolation():
         config={"configurable": {"thread_id": "adv1__loop"}},
     )
     assert len(res["structured_response"]["execution_trace"]) <= 2
+
+
+def test_scenario_7_missing_existing_sum_insured_flagged_in_tool():
+    from agent.tools import get_customer_profile
+
+    fake_customer = {
+        "id": 202,
+        "name": "Meena",
+        "dateOfBirth": "1990-01-01",
+        "gender": "Female",
+        "city": "Chennai",
+        "pincode": "600028",
+        "customerType": "individual",
+        "ped": "None",
+        "existingInsurance": True,
+        "existingSumInsured": None,
+        "annualPremiumBudget": 18_000,
+    }
+    with patch("agent.tools.get_customer_by_id", return_value=fake_customer):
+        result = get_customer_profile.invoke({"customer_id": 202})
+    assert result["status"] == "ok"
+    assert isinstance(result["customer"]["age"], int)
+    assert "existing_sum_insured" in result["missing_fields"]
+    assert "coverageRequired" not in result["customer"]
