@@ -176,7 +176,7 @@ export default function CustomersView({
                 id="cust-existing-si"
                 type="number"
                 min="1"
-                step="50000"
+                step="1"
                 value={form.existingSumInsured}
                 onChange={(e) =>
                   setForm({ ...form, existingSumInsured: e.target.value })
@@ -196,7 +196,7 @@ export default function CustomersView({
               required
               type="number"
               min="1"
-              step="1000"
+              step="1"
               value={form.annualPremiumBudget}
               onChange={(e) =>
                 setForm({ ...form, annualPremiumBudget: e.target.value })
